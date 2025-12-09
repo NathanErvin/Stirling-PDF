@@ -153,6 +153,7 @@ export function useOnboardingOrchestrator(
   const [currentStepIndex, setCurrentStepIndex] = useState(-1);
   const migrationDone = useRef(false);
   const initialIndexSet = useRef(false);
+  const skipAutoCompleteOnce = useRef(false);
 
   useEffect(() => {
     if (!migrationDone.current) {
@@ -166,6 +167,7 @@ export function useOnboardingOrchestrator(
       ...prev,
       analyticsEnabled: config?.enableAnalytics === true,
       analyticsNotConfigured: config?.enableAnalytics == null,
+      desktopSlideDisabled: config?.disableDesktopInstallSlide === true,
       licenseNotice: {
         totalUsers: serverExperience.totalUsers,
         freeTierLimit: serverExperience.freeTierLimit,
@@ -237,8 +239,22 @@ export function useOnboardingOrchestrator(
   );
   
   useEffect(() => {
-    if (configLoading || !adminStatusResolved || activeFlow.length === 0) return;
-    
+    if (configLoading || !adminStatusResolved) return;
+
+    // If there are no steps to show, mark initialized/completed baseline
+    if (activeFlow.length === 0) {
+      setCurrentStepIndex(0);
+      initialIndexSet.current = true;
+      return;
+    }
+
+    // If all steps are already seen, jump to completion
+    if (activeFlow.every((step) => hasSeenStep(step.id))) {
+      setCurrentStepIndex(activeFlow.length);
+      initialIndexSet.current = true;
+      return;
+    }
+
     let firstUnseenIndex = -1;
     for (let i = 0; i < activeFlow.length; i++) {
       if (!hasSeenStep(activeFlow[i].id)) {
@@ -263,11 +279,12 @@ export function useOnboardingOrchestrator(
     return activeFlow.every(step => hasSeenStep(step.id));
   }, [activeFlow]);
   
-  const isComplete = isInitialized && initialIndexSet.current && 
-    (currentStepIndex >= totalSteps || allStepsAlreadySeen);
-  const currentStep = (currentStepIndex >= 0 && currentStepIndex < totalSteps && !allStepsAlreadySeen) 
-    ? activeFlow[currentStepIndex] 
+  const isComplete = isInitialized &&
+    (totalSteps === 0 || currentStepIndex >= totalSteps || allStepsAlreadySeen);
+  const rawCurrentStep = (currentStepIndex >= 0 && currentStepIndex < totalSteps && !allStepsAlreadySeen)
+    ? activeFlow[currentStepIndex]
     : null;
+  const currentStep = rawCurrentStep && hasSeenStep(rawCurrentStep.id) ? null : rawCurrentStep;
   const isActive = !shouldBlockOnboarding && !isPaused && !isComplete && isInitialized && currentStep !== null;
   const isLoading = configLoading || !adminStatusResolved || !isInitialized || 
     !initialIndexSet.current || (currentStepIndex === -1 && activeFlow.length > 0);
@@ -286,6 +303,7 @@ export function useOnboardingOrchestrator(
   }, [currentStep, totalSteps]);
 
   const prev = useCallback(() => {
+    skipAutoCompleteOnce.current = true;
     setCurrentStepIndex((prev) => Math.max(prev - 1, 0));
   }, []);
 
@@ -301,6 +319,10 @@ export function useOnboardingOrchestrator(
 
   useEffect(() => {
     if (!currentStep || isLoading) {
+      return;
+    }
+    if (skipAutoCompleteOnce.current) {
+      skipAutoCompleteOnce.current = false;
       return;
     }
     if (hasSeenStep(currentStep.id)) {
